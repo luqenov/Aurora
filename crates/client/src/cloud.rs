@@ -77,6 +77,9 @@ impl Target {
             if let Some(sub) = sub {
                 return Some(u.join(sub));
             }
+            if key.starts_with("linux") || key.starts_with("mac") {
+                return None;
+            }
         }
         let user = directories::UserDirs::new();
         let base = directories::BaseDirs::new();
@@ -1431,6 +1434,9 @@ mod tests {
             t.root_dir("WinAppDataRoaming").unwrap(),
             PathBuf::from("/tmp/pfx/drive_c/users/steamuser/AppData/Roaming")
         );
+        assert!(t.root_dir("LinuxXdgConfigHome").is_none());
+        assert!(t.root_dir("MacAppSupport").is_none());
+        assert_eq!(t.root_dir("GameInstall").unwrap(), PathBuf::from("/tmp/sir-cloud-game"));
     }
 
     #[cfg(target_os = "linux")]
@@ -1479,6 +1485,77 @@ mod tests {
             t.local_path("%WinAppDataLocalLow%Team Cherry/Hollow Knight/user1.dat").unwrap(),
             PathBuf::from("/tmp/pfx/drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight/user1.dat")
         );
+    }
+
+    fn override_target(ro: model::RootOverride, install_dir: PathBuf) -> Target {
+        Target {
+            app_id: 10,
+            steam_id: 76561197960265729,
+            install_dir,
+            steam_root: None,
+            config: Some(CloudConfig { root_overrides: vec![ro], ..Default::default() }),
+            cell_id: 0,
+            prefix_user: None,
+        }
+    }
+
+    fn transform(find: &str, replace: &str) -> model::PathTransform {
+        model::PathTransform { find: find.into(), replace: replace.into() }
+    }
+
+    #[test]
+    fn applies_path_transforms_and_add_path() {
+        let ro = |add_path: &str, transforms| model::RootOverride { add_path: add_path.into(), path_transforms: transforms, ..Default::default() };
+        let t = override_target(ro("", vec![]), PathBuf::new());
+        let apply = |ro: &model::RootOverride, sub: &str| t.apply_override_path(ro, sub);
+
+        assert_eq!(apply(&ro("", vec![transform("a/b", "x")]), "A/B"), "x");
+        assert_eq!(apply(&ro("", vec![transform("a", "x")]), "a/b/c"), "x/b/c");
+        assert_eq!(apply(&ro("", vec![transform("a", "")]), "a/b"), "b");
+        assert_eq!(apply(&ro("", vec![transform("ab", "x")]), "abc/d"), "abc/d");
+        assert_eq!(apply(&ro("", vec![transform("", "pre")]), "a/b"), "pre/a/b");
+        assert_eq!(apply(&ro("", vec![transform("", "pre")]), ""), "pre");
+        assert_eq!(apply(&ro("extra", vec![transform("", "pre")]), "a"), "extra/pre/a");
+        assert_eq!(apply(&ro("extra", vec![]), ""), "extra");
+    }
+
+    #[test]
+    fn compares_override_os() {
+        let ro = |os: &str, cmp: &str| model::RootOverride { os: os.into(), os_compare: cmp.into(), ..Default::default() };
+        let on_linux = cfg!(target_os = "linux");
+        assert!(override_matches_current_os(&ro("", "=")));
+        assert_eq!(override_matches_current_os(&ro("Linux", "=")), on_linux);
+        assert_eq!(override_matches_current_os(&ro("linux", "")), on_linux);
+        assert_eq!(override_matches_current_os(&ro("Linux", "!=")), !on_linux);
+        assert!(!override_matches_current_os(&ro("Linux", "<")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scans_local_files_through_root_overrides() {
+        let dir = std::env::temp_dir().join(format!("sir-cloud-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("unity/Team")).unwrap();
+        std::fs::write(dir.join("unity/Team/save.dat"), b"x").unwrap();
+        std::fs::write(dir.join("unity/Team/skip.txt"), b"x").unwrap();
+
+        let ro = model::RootOverride {
+            root: "WinAppDataLocalLow".into(),
+            os: "Linux".into(),
+            os_compare: "=".into(),
+            use_instead: "GameInstall".into(),
+            path_transforms: vec![transform("Team", "unity/Team")],
+            ..Default::default()
+        };
+        let mut t = override_target(ro, dir.clone());
+        t.steam_root = Some(dir.join("steam"));
+        t.config.as_mut().unwrap().save_files =
+            vec![model::SaveRule { root: "WinAppDataLocalLow".into(), path: "Team".into(), pattern: "*.dat".into(), recursive: false }];
+
+        let found = t.scan_local();
+        assert_eq!(found.get("%WinAppDataLocalLow%Team/save.dat"), Some(&dir.join("unity/Team/save.dat")));
+        assert_eq!(found.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

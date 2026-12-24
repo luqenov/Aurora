@@ -1540,15 +1540,6 @@ impl Library {
                 });
             }
         }
-        let favs: Vec<&Entry> = items.iter().filter(|e| self.favorites.contains(&e.app_id)).collect();
-        if !favs.is_empty() {
-            groups.push(SidebarGroup {
-                key: "sys:favorites".into(),
-                label: t!("Favorites").to_string(),
-                collection: None,
-                games: favs,
-            });
-        }
         if group_by == themes::LibraryGrouping::None {
             let rest: Vec<&Entry> = items.iter().filter(|e| !self.favorites.contains(&e.app_id)).collect();
             if !rest.is_empty() {

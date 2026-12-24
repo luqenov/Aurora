@@ -121,6 +121,8 @@ pub struct Store {
     hero: usize,
     hero_changed: f64,
     shelf_page: HashMap<String, usize>,
+    /// The page shown in each full section list (Top Sellers, Specials…).
+    section_page: HashMap<String, u32>,
     shot: usize,
     /// The strip item last scrolled into view, so a new pick gets centered once.
     shot_centered: Option<usize>,
@@ -133,7 +135,9 @@ pub struct Store {
     drawn_frame: u64,
     filters: store::query::Filters,
     browse_page: u32,
-    query: Option<(store::query::Filters, u32, Shared<Arc<(Vec<store::query::QueryItem>, u64)>>)>,
+    /// Where each Browse page starts in Steam's list, with a price limit.
+    page_starts: Vec<u32>,
+    query: Option<(store::query::Filters, u32, Shared<Arc<(Vec<store::query::QueryItem>, more::Rest)>>)>,
     hide_owned: bool,
     wish: more::WishView,
     wish_items: Option<(Vec<AppId>, Shared<Arc<[store::query::QueryItem]>>)>,
@@ -216,6 +220,7 @@ impl Store {
             demo_wish_added: Vec::new(),
             filters: Default::default(),
             browse_page: 0,
+            page_starts: Vec::new(),
             query: None,
             hide_owned: false,
             wish: Default::default(),
@@ -238,6 +243,7 @@ impl Store {
             hero: 0,
             hero_changed: 0.0,
             shelf_page: HashMap::new(),
+            section_page: HashMap::new(),
             shot: 0,
             shot_centered: None,
             owned: Default::default(),
@@ -518,6 +524,10 @@ impl Store {
         // so Back returns to the previous store page.
         if !self.in_nav && view != self.view {
             self.nav_out = Some(view_arg(&view));
+            // Back keeps the page you were on; opening a section starts at the top.
+            if let View::Section(id) = &view {
+                self.section_page.remove(id);
+            }
         }
         self.view = view;
     }
@@ -1449,17 +1459,6 @@ impl Store {
         if see_all {
             self.open(View::Section(s.id.clone()));
         }
-    }
-
-    fn section(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
-        let Some(Ok(front)) = self.front_data() else {
-            w::loading(ui, t, t!("Loading…"));
-            return;
-        };
-        let Some(s) = front.1.iter().find(|s| s.id == id) else { return };
-        let items: Vec<_> = s.items.iter().filter(|i| self.safe(i.app_id) == Some(true)).collect();
-        w::page_title(ui, t, &i18n::tr_dyn(&s.title), Some(&t!("{n} games", n = items.len())));
-        self.grid(ui, t, &items);
     }
 
     fn grid(&mut self, ui: &mut Ui, t: &Theme, items: &[&Item]) {

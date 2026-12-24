@@ -245,7 +245,7 @@ impl Target {
                 let Ok(rel) = file.strip_prefix(&dir) else { continue };
                 let mut name = format!("%{}%", canonical_root(&rule.root));
                 if !sub.is_empty() {
-                    name.push_str(&rule_dir(&rule.path));
+                    name.push_str(&sub);
                     name.push('/');
                 }
                 name.push_str(&slashes(rel));
@@ -1535,25 +1535,27 @@ mod tests {
     fn scans_local_files_through_root_overrides() {
         let dir = std::env::temp_dir().join(format!("sir-cloud-scan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("unity/Team")).unwrap();
-        std::fs::write(dir.join("unity/Team/save.dat"), b"x").unwrap();
-        std::fs::write(dir.join("unity/Team/skip.txt"), b"x").unwrap();
+        std::fs::create_dir_all(dir.join("unity/Team/1")).unwrap();
+        std::fs::write(dir.join("unity/Team/1/save.dat"), b"x").unwrap();
+        std::fs::write(dir.join("unity/Team/1/skip.txt"), b"x").unwrap();
 
         let ro = model::RootOverride {
             root: "WinAppDataLocalLow".into(),
             os: "Linux".into(),
             os_compare: "=".into(),
             use_instead: "GameInstall".into(),
-            path_transforms: vec![transform("Team", "unity/Team")],
+            path_transforms: vec![transform("Team/{Steam3AccountID}", "unity/Team/{Steam3AccountID}")],
             ..Default::default()
         };
         let mut t = override_target(ro, dir.clone());
         t.steam_root = Some(dir.join("steam"));
         t.config.as_mut().unwrap().save_files =
-            vec![model::SaveRule { root: "WinAppDataLocalLow".into(), path: "Team".into(), pattern: "*.dat".into(), recursive: false }];
+            vec![model::SaveRule { root: "WinAppDataLocalLow".into(), path: "Team/{Steam3AccountID}".into(), pattern: "*.dat".into(), recursive: false }];
 
         let found = t.scan_local();
-        assert_eq!(found.get("%WinAppDataLocalLow%Team/save.dat"), Some(&dir.join("unity/Team/save.dat")));
+        let expected = dir.join("unity/Team/1/save.dat");
+        assert_eq!(found.get("%WinAppDataLocalLow%Team/1/save.dat"), Some(&expected));
+        assert_eq!(t.local_path("%WinAppDataLocalLow%Team/1/save.dat"), Some(expected));
         assert_eq!(found.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
